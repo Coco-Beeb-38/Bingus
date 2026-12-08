@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bingus Arena</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #090b14; color: white; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+    #hud { position: fixed; inset: 0; pointer-events: none; }
+    #title { position: absolute; left: 20px; top: 16px; font-size: 24px; font-weight: 800; text-shadow: 0 2px 8px #000; }
+    #score { position: absolute; right: 20px; top: 16px; font-size: 20px; font-weight: 700; }
+    #health { position: absolute; left: 20px; bottom: 20px; width: 220px; height: 18px; border: 2px solid white; border-radius: 10px; overflow: hidden; }
+    #healthFill { width: 100%; height: 100%; background: linear-gradient(90deg,#ff4567,#ffcc66); }
+    #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5,7,15,.75); text-align: center; }
+    #startCard { background: #151a2d; border: 1px solid #39415c; border-radius: 18px; padding: 28px 40px; box-shadow: 0 20px 60px #000; }
+    button { padding: 12px 24px; border: 0; border-radius: 10px; background: #8ce99a; color: #102016; font-size: 18px; font-weight: 800; cursor: pointer; }
+    .hint { color: #bdc5df; margin: 10px 0 20px; }
+  </style>
+</head>
+<body>
+  <div id="hud"><div id="title">BINGUS ARENA</div><div id="score">Score: 0</div><div id="health"><div id="healthFill"></div></div></div>
+  <div id="start"><div id="startCard"><h1>3D Bingus Arena</h1><div class="hint">WASD to move · Click to shoot · Collect the glowing orbs</div><button id="play">PLAY</button></div></div>
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x090b14);
+    scene.fog = new THREE.Fog(0x090b14, 18, 55);
+
+    const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.prepend(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xacc8ff, 0x202020, 2));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    sun.position.set(12, 20, 8); sun.castShadow = true; scene.add(sun);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(60,60), new THREE.MeshStandardMaterial({color:0x20263a, roughness:.8}));
+    floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+
+    const grid = new THREE.GridHelper(60,30,0x64748b,0x30374c); grid.position.y=.012; scene.add(grid);
+
+    function catMesh(){
+      const g=new THREE.Group();
+      const fur=new THREE.MeshStandardMaterial({color:0xd8d4cc, roughness:.75});
+      const body=new THREE.Mesh(new THREE.CapsuleGeometry(.55,1.15,5,10),fur); body.position.y=.95; body.castShadow=true; g.add(body);
+      const head=new THREE.Mesh(new THREE.SphereGeometry(.58,16,12),fur); head.position.set(0,1.65,.48); head.castShadow=true; g.add(head);
+      const earGeo=new THREE.ConeGeometry(.22,.55,4);
+      for(const x of [-.36,.36]){const ear=new THREE.Mesh(earGeo,fur);ear.position.set(x,2.12,.45);ear.rotation.z=x>0?-0.15:0.15;ear.castShadow=true;g.add(ear)}
+      const eyeMat=new THREE.MeshStandardMaterial({color:0x76d7d7,emissive:0x1b7777});
+      for(const x of [-.19,.19]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),eyeMat);eye.position.set(x,1.69,.99);g.add(eye)}
+      const tail=new THREE.Mesh(new THREE.TorusGeometry(.55,.09,8,18,Math.PI*1.35),fur);tail.position.set(.55,.75,-.2);tail.rotation.set(Math.PI/2,.2,0);tail.castShadow=true;g.add(tail);
+      return g;
+    }
+
+    const player=catMesh(); player.position.set(0,0,8); scene.add(player);
+    const keys={}; let yaw=0,pitch=-.18,score=0,health=100,playing=false;
+
+    const obstacles=[];
+    for(let i=0;i<18;i++){
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry(1+Math.random()*2,1+Math.random()*2,1+Math.random()*2),new THREE.MeshStandardMaterial({color:0x596178,roughness:.7}));
+      mesh.position.set((Math.random()-0.5)*42,(mesh.geometry.parameters.height/2), (Math.random()-0.5)*42);
+      mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);obstacles.push(mesh);
+    }
+
+    const orbs=[];
+    function spawnOrb(){
+      const orb=new THREE.Mesh(new THREE.IcosahedronGeometry(.35,1),new THREE.MeshStandardMaterial({color:0xffcf4a,emissive:0xc47300,emissiveIntensity:2}));
+      orb.position.set((Math.random()-0.5)*38,.55,(Math.random()-0.5)*38); scene.add(orb); orbs.push(orb);
+    }
+    for(let i=0;i<8;i++)spawnOrb();
+
+    const bullets=[];
+    function shoot(){
+      if(!playing)return;
+      const bullet=new THREE.Mesh(new THREE.SphereGeometry(.08,8,8),new THREE.MeshBasicMaterial({color:0x8ce99a}));
+      bullet.position.copy(player.position).add(new THREE.Vector3(0,1.1,0));
+      bullet.velocity=new THREE.Vector3(-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(.55);
+      scene.add(bullet);bullets.push(bullet);
+    }
+
+    addEventListener('keydown',e=>keys[e.code]=true);
+    addEventListener('keyup',e=>keys[e.code]=false);
+    addEventListener('mousedown',shoot);
+    addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.1,Math.min(.35,pitch-e.movementY*.0022))}});
+
+    document.getElementById('play').onclick=()=>{document.getElementById('start').style.display='none';renderer.domElement.requestPointerLock();playing=true};
+    document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement && playing)document.getElementById('start').style.display='grid'});
+
+    let last=performance.now();
+    function animate(now){
+      requestAnimationFrame(animate); const dt=Math.min((now-last)/16.67,3);last=now;
+      if(playing){
+        const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0); const strafe=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+        const speed=.13*dt;
+        const dx=(-Math.sin(yaw)*forward+Math.cos(yaw)*strafe)*speed;
+        const dz=(-Math.cos(yaw)*forward-Math.sin(yaw)*strafe)*speed;
+        player.position.x=Math.max(-29,Math.min(29,player.position.x+dx)); player.position.z=Math.max(-29,Math.min(29,player.position.z+dz));
+        player.rotation.y=yaw;
+
+        for(let i=bullets.length-1;i>=0;i--){const b=bullets[i];b.position.addScaledVector(b.velocity,dt);if(b.position.length()>60){scene.remove(b);bullets.splice(i,1)}}
+        for(let i=orbs.length-1;i>=0;i--){const o=orbs[i];o.rotation.y+=.03*dt;o.position.y=.55+Math.sin(now*.003+i)*.12;if(o.position.distanceTo(player.position)<1.15){scene.remove(o);orbs.splice(i,1);score+=10;document.getElementById('score').textContent='Score: '+score;spawnOrb()}}
+        health=Math.min(100,health+.003*dt);document.getElementById('healthFill').style.width=health+'%';
+      }
+      const target=new THREE.Vector3(player.position.x+Math.sin(yaw)*6*Math.cos(pitch),player.position.y+3+pitch*5,player.position.z+Math.cos(yaw)*6*Math.cos(pitch));
+      camera.position.lerp(target,.18);camera.lookAt(player.position.x,player.position.y+1.35,player.position.z);
+      renderer.render(scene,camera);
+    }
+    requestAnimationFrame(animate);
+    addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+  </script>
+</body>
+</html>
